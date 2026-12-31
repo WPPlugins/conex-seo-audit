@@ -25,6 +25,10 @@ class CXSEO_Admin {
 		add_action( 'wp_dashboard_setup', array( __CLASS__, 'dashboard_widget' ) );
 		add_action( 'wp_ajax_cxseo_step', array( __CLASS__, 'ajax_step' ) );
 		add_action( 'wp_ajax_cxseo_save_psi', array( __CLASS__, 'ajax_save_psi' ) );
+		add_action( 'wp_ajax_cxseo_ignore', array( __CLASS__, 'ajax_ignore' ) );
+		add_action( 'wp_ajax_cxseo_plan', array( __CLASS__, 'ajax_plan' ) );
+		add_action( 'wp_ajax_cxseo_test_email', array( __CLASS__, 'ajax_test_email' ) );
+		add_action( 'wp_ajax_cxseo_hide_help', array( __CLASS__, 'ajax_hide_help' ) );
 		add_filter( 'plugin_action_links_' . plugin_basename( CXSEO_FILE ), array( __CLASS__, 'action_links' ) );
 	}
 
@@ -35,8 +39,15 @@ class CXSEO_Admin {
 	 */
 	public static function defaults() {
 		return array(
-			'max_urls' => 100,
-			'psi_key'  => '',
+			'max_urls'      => 100,
+			'psi_key'       => '',
+			'auto'          => 'off',
+			'notify'        => 'changes',
+			'email'         => '',
+			'brand_name'    => '',
+			'brand_contact' => '',
+			'brand_logo'    => 0,
+			'brand_credit'  => 1,
 		);
 	}
 
@@ -85,10 +96,37 @@ class CXSEO_Admin {
 		$input = is_array( $input ) ? $input : array();
 		$max   = isset( $input['max_urls'] ) ? absint( $input['max_urls'] ) : 100;
 		$key   = isset( $input['psi_key'] ) ? (string) preg_replace( '/[^A-Za-z0-9_\-]/', '', (string) $input['psi_key'] ) : '';
+		$text  = static function ( $name ) use ( $input ) {
+			return isset( $input[ $name ] ) && is_scalar( $input[ $name ] ) ? CXSEO_Html::cut( sanitize_text_field( (string) $input[ $name ] ), 200 ) : '';
+		};
+		$auto  = $text( 'auto' );
+		$logo  = isset( $input['brand_logo'] ) ? absint( $input['brand_logo'] ) : 0;
+
+		$typed  = array_filter( array_map( 'trim', explode( ',', $text( 'email' ) ) ) );
+		$emails = array_slice( array_values( array_unique( array_filter( array_map( 'sanitize_email', $typed ), 'is_email' ) ) ), 0, 5 );
+		if ( count( $emails ) < count( array_unique( $typed ) ) && function_exists( 'add_settings_error' ) && ! get_settings_errors( 'cxseo_settings' ) ) {
+			add_settings_error( 'cxseo_settings', 'cxseo_email', __( 'Some email addresses were not valid and were not saved. You can add up to 5, separated by commas.', 'conex-seo-audit' ) );
+		}
 		return array(
-			'max_urls' => in_array( $max, self::crawl_limits(), true ) ? $max : 100,
-			'psi_key'  => substr( $key, 0, 100 ),
+			'max_urls'      => in_array( $max, self::crawl_limits(), true ) ? $max : 100,
+			'psi_key'       => substr( $key, 0, 100 ),
+			'auto'          => in_array( $auto, array( 'weekly', 'monthly' ), true ) ? $auto : 'off',
+			'notify'        => 'always' === $text( 'notify' ) ? 'always' : 'changes',
+			'email'         => implode( ', ', $emails ),
+			'brand_name'    => $text( 'brand_name' ),
+			'brand_contact' => $text( 'brand_contact' ),
+			'brand_logo'    => $logo && wp_attachment_is_image( $logo ) ? $logo : 0,
+			'brand_credit'  => empty( $input['brand_credit'] ) ? 0 : 1,
 		);
+	}
+
+	/**
+	 * Version shown to people, such as 1.1.
+	 *
+	 * @return string
+	 */
+	public static function short_version() {
+		return (string) preg_replace( '/^(\d+\.\d+)\.0$/', '$1', CXSEO_VERSION );
 	}
 
 	/**
@@ -156,6 +194,7 @@ class CXSEO_Admin {
 		if ( ! $is_page ) {
 			return;
 		}
+		wp_enqueue_media();
 		wp_enqueue_script( 'cxseo-admin', CXSEO_URL . 'assets/js/admin.js', array(), CXSEO_VERSION, true );
 
 		$settings = self::settings();
@@ -169,6 +208,8 @@ class CXSEO_Admin {
 				'pageUrl' => self::page_url(),
 				'homeUrl' => is_array( $report ) && ! empty( $report['home'] ) ? $report['home'] : home_url( '/' ),
 				'psiKey'  => $settings['psi_key'],
+				/* translators: 1: site address, 2: date. File name suggested when saving the report as PDF. */
+				'pdfName' => sprintf( __( 'SEO report - %1$s - %2$s', 'conex-seo-audit' ), wp_parse_url( home_url(), PHP_URL_HOST ), wp_date( 'Y-m-d', is_array( $report ) ? (int) $report['time'] : time() ) ),
 				'i18n'    => array(
 					'starting'    => __( 'Preparing the analysis…', 'conex-seo-audit' ),
 					'done'        => __( 'Analysis complete. Loading the report…', 'conex-seo-audit' ),
@@ -183,6 +224,9 @@ class CXSEO_Admin {
 					'psiQuota'    => __( 'Google’s free quota without an API key is exhausted. Try again later or add a free API key in the settings.', 'conex-seo-audit' ),
 					'seconds'     => __( 's', 'conex-seo-audit' ),
 					'noResults'   => __( 'No indicators match this filter.', 'conex-seo-audit' ),
+					'pickLogo'    => __( 'Choose the logo of the report', 'conex-seo-audit' ),
+					'useLogo'     => __( 'Use this logo', 'conex-seo-audit' ),
+					'sending'     => __( 'Sending…', 'conex-seo-audit' ),
 				),
 			)
 		);
@@ -276,15 +320,79 @@ class CXSEO_Admin {
 		if ( is_array( $report ) ) {
 			$report = CXSEO_Checks::apply_psi( $report, $psi );
 			update_option( 'cxseo_report', $report, false );
-			$score   = (int) $report['score'];
-			$history = get_option( 'cxseo_history', array() );
-			if ( is_array( $history ) && $history ) {
-				$last                             = count( $history ) - 1;
-				$history[ $last ]['s']            = $score;
-				update_option( 'cxseo_history', $history, false );
-			}
+			CXSEO_Progress::update_last( $report );
+			$score = (int) $report['score'];
 		}
 		wp_send_json_success( array( 'score' => $score ) );
+	}
+
+	/**
+	 * Stops the request unless it comes from an administrator of this screen.
+	 */
+	private static function guard() {
+		check_ajax_referer( 'cxseo_ajax', 'nonce' );
+		if ( ! current_user_can( self::CAP ) ) {
+			wp_send_json_error( array( 'message' => __( 'You are not allowed to do this.', 'conex-seo-audit' ) ), 403 );
+		}
+	}
+
+	/**
+	 * Ignores or restores an indicator.
+	 */
+	public static function ajax_ignore() {
+		self::guard();
+		// phpcs:disable WordPress.Security.NonceVerification.Missing -- Nonce checked in guard().
+		$id = isset( $_POST['id'] ) ? sanitize_key( wp_unslash( $_POST['id'] ) ) : '';
+		$on = isset( $_POST['on'] ) && '1' === $_POST['on'];
+		// phpcs:enable
+		$report = CXSEO_Progress::set_ignored( $id, $on );
+		if ( ! $report ) {
+			wp_send_json_error( array( 'message' => __( 'This indicator cannot be ignored.', 'conex-seo-audit' ) ) );
+		}
+		wp_send_json_success( array( 'score' => (int) $report['score'] ) );
+	}
+
+	/**
+	 * Marks an improvement of the action plan as done, or not.
+	 */
+	public static function ajax_plan() {
+		self::guard();
+		// phpcs:disable WordPress.Security.NonceVerification.Missing -- Nonce checked in guard().
+		$id = isset( $_POST['id'] ) ? sanitize_key( wp_unslash( $_POST['id'] ) ) : '';
+		$on = isset( $_POST['on'] ) && '1' === $_POST['on'];
+		// phpcs:enable
+		if ( ! CXSEO_Progress::set_done( $id, $on ) ) {
+			wp_send_json_error( array( 'message' => __( 'This improvement is no longer in the plan. Reload the page.', 'conex-seo-audit' ) ) );
+		}
+		wp_send_json_success();
+	}
+
+	/**
+	 * Emails the current report to the saved recipients.
+	 */
+	public static function ajax_test_email() {
+		self::guard();
+		$report = get_option( 'cxseo_report' );
+		if ( ! is_array( $report ) ) {
+			wp_send_json_error( array( 'message' => __( 'Run an analysis first.', 'conex-seo-audit' ) ) );
+		}
+		$earlier = CXSEO_Progress::earlier( $report );
+		$sent    = CXSEO_Schedule::send( $report, $earlier ? CXSEO_Progress::compare( $earlier[0], $report ) : null, true );
+		$to      = implode( ', ', CXSEO_Schedule::recipients() );
+		if ( ! $sent ) {
+			wp_send_json_error( array( 'message' => __( 'WordPress could not send the email. Check your SMTP plugin or ask your hosting provider.', 'conex-seo-audit' ) ) );
+		}
+		/* translators: %s: email addresses. */
+		wp_send_json_success( array( 'message' => sprintf( __( 'Sent to %s. If it does not arrive, check the spam folder.', 'conex-seo-audit' ), $to ) ) );
+	}
+
+	/**
+	 * Hides the card that offers help from Conex.
+	 */
+	public static function ajax_hide_help() {
+		self::guard();
+		update_user_meta( get_current_user_id(), 'cxseo_hide_help', 1 );
+		wp_send_json_success();
 	}
 
 	/**
@@ -356,7 +464,7 @@ class CXSEO_Admin {
 		$issues = array();
 		foreach ( $report['categories'] as $cat ) {
 			foreach ( $cat['checks'] as $check ) {
-				if ( in_array( $check['status'], array( 'critical', 'warning' ), true ) ) {
+				if ( in_array( $check['status'], array( 'critical', 'warning' ), true ) && empty( $check['ignored'] ) ) {
 					$issues[] = $check;
 				}
 			}
@@ -395,7 +503,7 @@ class CXSEO_Admin {
 		$report = get_option( 'cxseo_report' );
 		$report = is_array( $report ) && isset( $report['categories'] ) ? $report : null;
 		?>
-		<div class="wrap cxs-wrap">
+		<div class="<?php echo esc_attr( 'wrap cxs-wrap' . CXSEO_Panels::brand_classes() ); ?>">
 			<h1 class="screen-reader-text"><?php esc_html_e( 'Conex SEO Audit', 'conex-seo-audit' ); ?></h1>
 			<header class="cxs-header">
 				<div class="cxs-brand">
@@ -409,7 +517,7 @@ class CXSEO_Admin {
 					<span class="cxs-version">
 						<?php
 						/* translators: %s: version number. */
-						echo esc_html( sprintf( __( 'Version %s', 'conex-seo-audit' ), '1.0' ) );
+						echo esc_html( sprintf( __( 'Version %s', 'conex-seo-audit' ), self::short_version() ) );
 						?>
 					</span>
 					<a class="cxs-by" href="https://conex.cl/" target="_blank" rel="noopener noreferrer">
@@ -426,17 +534,19 @@ class CXSEO_Admin {
 
 			<?php
 			if ( $report ) {
+				CXSEO_Panels::cover( $report );
 				self::render_report( $report );
 			} else {
 				self::render_empty();
 			}
-			self::render_bottom( $report );
+			CXSEO_Panels::help( $report );
+			CXSEO_Panels::settings( self::settings() );
 			self::render_modal();
 			?>
 			<footer class="cxs-footer">
 				<?php
 				/* translators: 1: plugin name, 2: version. */
-				echo esc_html( sprintf( __( '%1$s · version %2$s', 'conex-seo-audit' ), 'Conex SEO Audit', '1.0' ) );
+				echo esc_html( sprintf( __( '%1$s · version %2$s', 'conex-seo-audit' ), 'Conex SEO Audit', self::short_version() ) );
 				?>
 				· <a href="https://conex.cl/" target="_blank" rel="noopener noreferrer">
 				<?php
@@ -519,6 +629,13 @@ class CXSEO_Admin {
 						/* translators: %s: duration. */
 						sprintf( __( 'Duration: %s', 'conex-seo-audit' ), self::duration( (int) $report['duration'] ) ),
 					);
+					if ( ! empty( $report['auto'] ) ) {
+						$parts[] = __( 'Automatic analysis', 'conex-seo-audit' );
+					}
+					if ( ! empty( $report['totals']['ignored'] ) ) {
+						/* translators: %d: number of indicators. */
+						$parts[] = sprintf( _n( 'The score leaves out %d ignored indicator', 'The score leaves out %d ignored indicators', (int) $report['totals']['ignored'], 'conex-seo-audit' ), (int) $report['totals']['ignored'] );
+					}
 					echo esc_html( implode( ' · ', $parts ) );
 					?>
 				</p>
@@ -530,12 +647,19 @@ class CXSEO_Admin {
 				<button type="button" class="cxs-btn cxs-btn-secondary" data-cxs-psi>
 					<span class="dashicons dashicons-performance" aria-hidden="true"></span><?php esc_html_e( 'Measure with Google', 'conex-seo-audit' ); ?>
 				</button>
-				<button type="button" class="cxs-btn cxs-btn-ghost" data-cxs-print>
-					<span class="dashicons dashicons-printer" aria-hidden="true"></span><?php esc_html_e( 'Print or save as PDF', 'conex-seo-audit' ); ?>
-				</button>
+				<div class="cxs-btn-pair">
+					<button type="button" class="cxs-btn cxs-btn-ghost" data-cxs-print="client" title="<?php esc_attr_e( 'Score, action plan and problems, with your logo. Ready to send to a client.', 'conex-seo-audit' ); ?>">
+						<span class="dashicons dashicons-media-document" aria-hidden="true"></span><?php esc_html_e( 'Client PDF', 'conex-seo-audit' ); ?>
+					</button>
+					<button type="button" class="cxs-btn cxs-btn-ghost" data-cxs-print="full" title="<?php esc_attr_e( 'Every indicator with the list of affected pages.', 'conex-seo-audit' ); ?>">
+						<span class="dashicons dashicons-printer" aria-hidden="true"></span><?php esc_html_e( 'Full PDF', 'conex-seo-audit' ); ?>
+					</button>
+				</div>
 				<p class="cxs-psi-status" data-cxs-psi-status hidden></p>
 			</div>
 		</section>
+
+		<?php CXSEO_Panels::progress( $report ); ?>
 
 		<section class="cxs-grid" aria-label="<?php esc_attr_e( 'Scores by category', 'conex-seo-audit' ); ?>">
 			<?php
@@ -557,41 +681,47 @@ class CXSEO_Admin {
 			<?php endforeach; ?>
 		</section>
 
-		<div class="cxs-toolbar" role="toolbar" aria-label="<?php esc_attr_e( 'Filter indicators', 'conex-seo-audit' ); ?>">
-			<?php
-			$filters = array(
-				'all'      => __( 'All', 'conex-seo-audit' ),
-				'critical' => __( 'Poor', 'conex-seo-audit' ),
-				'warning'  => __( 'Fair', 'conex-seo-audit' ),
-				'good'     => __( 'Good', 'conex-seo-audit' ),
-				'info'     => __( 'Information', 'conex-seo-audit' ),
-			);
-			foreach ( $filters as $key => $label ) :
-				$count = 'all' === $key ? '' : ( isset( $report['totals'][ $key ] ) ? (int) $report['totals'][ $key ] : 0 );
-				?>
-				<button type="button" class="cxs-filter cxs-filter-<?php echo esc_attr( $key ); ?><?php echo 'all' === $key ? ' is-active' : ''; ?>" data-cxs-filter="<?php echo esc_attr( $key ); ?>" aria-pressed="<?php echo 'all' === $key ? 'true' : 'false'; ?>">
-					<?php if ( 'all' !== $key ) : ?>
-						<span class="cxs-dot cxs-<?php echo esc_attr( $key ); ?>" aria-hidden="true"></span>
-					<?php endif; ?>
-					<?php echo esc_html( $label ); ?>
-					<?php if ( '' !== $count ) : ?>
-						<span class="cxs-filter-count"><?php echo esc_html( number_format_i18n( $count ) ); ?></span>
-					<?php endif; ?>
-				</button>
-			<?php endforeach; ?>
-			<span class="cxs-legend">
-				<span><span class="cxs-dot cxs-good" aria-hidden="true"></span><?php esc_html_e( 'Good (80–100)', 'conex-seo-audit' ); ?></span>
-				<span><span class="cxs-dot cxs-warning" aria-hidden="true"></span><?php esc_html_e( 'Fair (50–79)', 'conex-seo-audit' ); ?></span>
-				<span><span class="cxs-dot cxs-critical" aria-hidden="true"></span><?php esc_html_e( 'Poor (0–49)', 'conex-seo-audit' ); ?></span>
-			</span>
-		</div>
+		<div class="cxs-report-area">
+			<div class="cxs-toolbar" role="toolbar" aria-label="<?php esc_attr_e( 'Filter indicators', 'conex-seo-audit' ); ?>">
+				<?php
+				$filters = array(
+					'all'      => __( 'All', 'conex-seo-audit' ),
+					'critical' => __( 'Poor', 'conex-seo-audit' ),
+					'warning'  => __( 'Fair', 'conex-seo-audit' ),
+					'good'     => __( 'Good', 'conex-seo-audit' ),
+					'info'     => __( 'Information', 'conex-seo-audit' ),
+					'ignored'  => __( 'Ignored', 'conex-seo-audit' ),
+				);
+				foreach ( $filters as $key => $label ) :
+					$count = 'all' === $key ? '' : ( isset( $report['totals'][ $key ] ) ? (int) $report['totals'][ $key ] : 0 );
+					if ( 'ignored' === $key && ! $count ) {
+						continue;
+					}
+					?>
+					<button type="button" class="cxs-filter cxs-filter-<?php echo esc_attr( $key ); ?><?php echo 'all' === $key ? ' is-active' : ''; ?>" data-cxs-filter="<?php echo esc_attr( $key ); ?>" aria-pressed="<?php echo 'all' === $key ? 'true' : 'false'; ?>">
+						<?php if ( 'all' !== $key ) : ?>
+							<span class="cxs-dot cxs-<?php echo esc_attr( $key ); ?>" aria-hidden="true"></span>
+						<?php endif; ?>
+						<?php echo esc_html( $label ); ?>
+						<?php if ( '' !== $count ) : ?>
+							<span class="cxs-filter-count"><?php echo esc_html( number_format_i18n( $count ) ); ?></span>
+						<?php endif; ?>
+					</button>
+				<?php endforeach; ?>
+				<span class="cxs-legend">
+					<span><span class="cxs-dot cxs-good" aria-hidden="true"></span><?php esc_html_e( 'Good (80–100)', 'conex-seo-audit' ); ?></span>
+					<span><span class="cxs-dot cxs-warning" aria-hidden="true"></span><?php esc_html_e( 'Fair (50–79)', 'conex-seo-audit' ); ?></span>
+					<span><span class="cxs-dot cxs-critical" aria-hidden="true"></span><?php esc_html_e( 'Poor (0–49)', 'conex-seo-audit' ); ?></span>
+				</span>
+			</div>
 
-		<div class="cxs-report" id="cxs-report" data-filter="all">
-			<?php
-			foreach ( $report['categories'] as $id => $cat ) {
-				self::render_category( $id, $cat );
-			}
-			?>
+			<div class="cxs-report" id="cxs-report" data-filter="all">
+				<?php
+				foreach ( $report['categories'] as $id => $cat ) {
+					self::render_category( $id, $cat );
+				}
+				?>
+			</div>
 		</div>
 		<?php
 	}
@@ -640,13 +770,32 @@ class CXSEO_Admin {
 	private static function render_check( $check ) {
 		$status = $check['status'];
 		$scored = null !== $check['score'];
+		if ( ! empty( $check['ignored'] ) ) {
+			?>
+			<li class="cxs-check cxs-na cxs-is-ignored" id="cxs-check-<?php echo esc_attr( $check['id'] ); ?>" data-status="ignored">
+				<span class="cxs-icon" aria-hidden="true"><?php echo self::icon( 'na' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Static SVG. ?></span>
+				<div class="cxs-check-main">
+					<div class="cxs-check-top">
+						<h3><?php echo esc_html( $check['title'] ); ?></h3>
+						<span class="cxs-pill cxs-na"><?php esc_html_e( 'Ignored', 'conex-seo-audit' ); ?></span>
+						<button type="button" class="cxs-link" data-cxs-ignore="0" data-id="<?php echo esc_attr( $check['id'] ); ?>"><?php esc_html_e( 'Restore', 'conex-seo-audit' ); ?></button>
+					</div>
+					<p class="cxs-msg"><?php echo esc_html( $check['message'] ); ?></p>
+				</div>
+			</li>
+			<?php
+			return;
+		}
 		?>
-		<li class="cxs-check cxs-<?php echo esc_attr( $status ); ?>" data-status="<?php echo esc_attr( in_array( $status, array( 'na', 'pending' ), true ) ? 'info' : $status ); ?>">
+		<li class="cxs-check cxs-<?php echo esc_attr( $status ); ?>" id="cxs-check-<?php echo esc_attr( $check['id'] ); ?>" data-status="<?php echo esc_attr( in_array( $status, array( 'na', 'pending' ), true ) ? 'info' : $status ); ?>">
 			<span class="cxs-icon" aria-hidden="true"><?php echo self::icon( $status ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Static SVG. ?></span>
 			<div class="cxs-check-main">
 				<div class="cxs-check-top">
 					<h3><?php echo esc_html( $check['title'] ); ?></h3>
 					<span class="cxs-pill cxs-<?php echo esc_attr( $status ); ?>"><?php echo esc_html( self::status_label( $status ) ); ?></span>
+					<?php if ( CXSEO_Progress::can_ignore( $check ) ) : ?>
+						<button type="button" class="cxs-link cxs-ignore" data-cxs-ignore="1" data-id="<?php echo esc_attr( $check['id'] ); ?>" title="<?php esc_attr_e( 'It does not apply to my site: leave it out of the score and the plan.', 'conex-seo-audit' ); ?>"><?php esc_html_e( 'Ignore', 'conex-seo-audit' ); ?></button>
+					<?php endif; ?>
 				</div>
 				<p class="cxs-msg"><?php echo esc_html( $check['message'] ); ?></p>
 				<?php if ( '' !== $check['fix'] ) : ?>
@@ -738,68 +887,6 @@ class CXSEO_Admin {
 	}
 
 	/**
-	 * History and settings.
-	 *
-	 * @param array|null $report Report.
-	 */
-	private static function render_bottom( $report ) {
-		$history  = get_option( 'cxseo_history', array() );
-		$history  = is_array( $history ) ? array_slice( $history, -12 ) : array();
-		$settings = self::settings();
-		?>
-		<div class="cxs-bottom">
-			<?php if ( $report ) : ?>
-				<section class="cxs-card cxs-history">
-					<h2><?php esc_html_e( 'Score history', 'conex-seo-audit' ); ?></h2>
-					<?php if ( count( $history ) < 2 ) : ?>
-						<p class="cxs-muted"><?php esc_html_e( 'Run the analysis again after making improvements to see your progress here.', 'conex-seo-audit' ); ?></p>
-					<?php endif; ?>
-					<div class="cxs-chart" role="list">
-						<?php
-						foreach ( $history as $point ) :
-							$value = (int) $point['s'];
-							$date  = wp_date( get_option( 'date_format' ), (int) $point['t'] );
-							?>
-							<div class="cxs-chart-col" role="listitem" title="<?php echo esc_attr( $date . ' · ' . $value . '/100' ); ?>">
-								<span class="cxs-chart-val"><?php echo (int) $value; ?></span>
-								<span class="cxs-chart-track"><span class="cxs-chart-bar cxs-<?php echo esc_attr( self::status_for( $value ) ); ?>" style="--cxs-h:<?php echo (int) max( 4, $value ); ?>%"></span></span>
-								<span class="cxs-chart-date"><?php echo esc_html( wp_date( 'j M', (int) $point['t'] ) ); ?></span>
-							</div>
-						<?php endforeach; ?>
-					</div>
-				</section>
-			<?php endif; ?>
-
-			<section class="cxs-card cxs-settings">
-				<h2><?php esc_html_e( 'Analysis settings', 'conex-seo-audit' ); ?></h2>
-				<form method="post" action="<?php echo esc_url( admin_url( 'options.php' ) ); ?>">
-					<?php settings_fields( 'cxseo_settings_group' ); ?>
-					<p class="cxs-field">
-						<label for="cxseo-max"><?php esc_html_e( 'Maximum pages to crawl', 'conex-seo-audit' ); ?></label>
-						<select id="cxseo-max" name="cxseo_settings[max_urls]">
-							<?php foreach ( self::crawl_limits() as $limit ) : ?>
-								<option value="<?php echo (int) $limit; ?>" <?php selected( (int) $settings['max_urls'], $limit ); ?>><?php echo esc_html( number_format_i18n( $limit ) ); ?></option>
-							<?php endforeach; ?>
-						</select>
-						<span class="cxs-help"><?php esc_html_e( 'More pages give a more complete diagnosis but take longer. 100 is enough for most sites.', 'conex-seo-audit' ); ?></span>
-					</p>
-					<p class="cxs-field">
-						<label for="cxseo-key"><?php esc_html_e( 'Google PageSpeed API key (optional)', 'conex-seo-audit' ); ?></label>
-						<input type="text" id="cxseo-key" name="cxseo_settings[psi_key]" value="<?php echo esc_attr( $settings['psi_key'] ); ?>" autocomplete="off" spellcheck="false" placeholder="AIza…">
-						<span class="cxs-help">
-							<?php esc_html_e( 'Without a key Google allows a few free measurements a day. A free key from Google Cloud removes that limit.', 'conex-seo-audit' ); ?>
-							<a href="https://developers.google.com/speed/docs/insights/v5/get-started" target="_blank" rel="noopener noreferrer"><?php esc_html_e( 'How to get one', 'conex-seo-audit' ); ?> ↗</a>
-						</span>
-					</p>
-					<p class="cxs-privacy cxs-muted"><?php esc_html_e( 'Privacy: the analysis runs on your server and only reads your own site. The “Measure with Google” button sends your homepage address to the Google PageSpeed Insights API from your browser.', 'conex-seo-audit' ); ?></p>
-					<p><button type="submit" class="cxs-btn cxs-btn-secondary"><?php esc_html_e( 'Save settings', 'conex-seo-audit' ); ?></button></p>
-				</form>
-			</section>
-		</div>
-		<?php
-	}
-
-	/**
 	 * Progress dialog.
 	 */
 	private static function render_modal() {
@@ -847,7 +934,7 @@ class CXSEO_Admin {
 	 * @param int $score Score.
 	 * @return string
 	 */
-	private static function score_label( $score ) {
+	public static function score_label( $score ) {
 		if ( $score >= 80 ) {
 			return __( 'Good', 'conex-seo-audit' );
 		}
@@ -860,7 +947,7 @@ class CXSEO_Admin {
 	 * @param string $status Status.
 	 * @return string
 	 */
-	private static function status_label( $status ) {
+	public static function status_label( $status ) {
 		$labels = array(
 			'good'     => __( 'Good', 'conex-seo-audit' ),
 			'warning'  => __( 'Fair', 'conex-seo-audit' ),
@@ -894,7 +981,7 @@ class CXSEO_Admin {
 	 * @param int $size   Size in px.
 	 * @param int $stroke Stroke width.
 	 */
-	private static function ring( $score, $size, $stroke ) {
+	public static function ring( $score, $size, $stroke ) {
 		$score  = max( 0, min( 100, (int) $score ) );
 		$radius = ( $size - $stroke ) / 2;
 		$circ   = 2 * M_PI * $radius;
@@ -918,7 +1005,7 @@ class CXSEO_Admin {
 	 * @param string $status Status class.
 	 * @param string $label  Accessible label.
 	 */
-	private static function bar( $score, $status, $label ) {
+	public static function bar( $score, $status, $label ) {
 		$score = max( 0, min( 100, (int) $score ) );
 		printf(
 			'<span class="cxs-bar cxs-%1$s" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="%2$d" aria-label="%3$s"><span style="--cxs-w:%2$d%%"></span></span>',
@@ -933,7 +1020,7 @@ class CXSEO_Admin {
 	 *
 	 * @param array $totals Totals.
 	 */
-	private static function chips( $totals ) {
+	public static function chips( $totals ) {
 		$items = array(
 			/* translators: %s: number of indicators. */
 			'good'     => _n( '%s good', '%s good', (int) $totals['good'], 'conex-seo-audit' ),
@@ -976,7 +1063,7 @@ class CXSEO_Admin {
 	 * @param string $status Status.
 	 * @return string SVG markup.
 	 */
-	private static function icon( $status ) {
+	public static function icon( $status ) {
 		$paths = array(
 			'good'     => '<path d="M5.5 10.4l3 3L14.6 7" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>',
 			'warning'  => '<path d="M10 5.4v5.4" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"/><circle cx="10" cy="14.3" r="1.35" fill="currentColor"/>',
@@ -994,7 +1081,7 @@ class CXSEO_Admin {
 	 *
 	 * @return string SVG markup.
 	 */
-	private static function logo() {
+	public static function logo() {
 		return '<svg viewBox="0 0 48 48" width="44" height="44" focusable="false"><defs><linearGradient id="cxs-lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#22d3ee"/><stop offset=".55" stop-color="#6366f1"/><stop offset="1" stop-color="#a855f7"/></linearGradient></defs><rect width="48" height="48" rx="13" fill="url(#cxs-lg)"/><path d="M12.5 31.5a12 12 0 1 1 23 0" fill="none" stroke="#fff" stroke-width="3.4" stroke-linecap="round" opacity=".95"/><path d="M24 29.6l7.2-9.4" stroke="#fff" stroke-width="3.4" stroke-linecap="round"/><circle cx="24" cy="29.6" r="3.2" fill="#fff"/><circle cx="14.5" cy="36.5" r="1.6" fill="#4ade80"/><circle cx="24" cy="36.5" r="1.6" fill="#facc15"/><circle cx="33.5" cy="36.5" r="1.6" fill="#f87171"/></svg>';
 	}
 

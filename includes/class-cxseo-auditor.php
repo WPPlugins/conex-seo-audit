@@ -1174,8 +1174,13 @@ class CXSEO_Auditor {
 	 * @return array
 	 */
 	private function step_finish() {
-		$report = CXSEO_Checks::build( $this->state );
+		$previous = get_option( 'cxseo_report' );
+		$report   = CXSEO_Checks::build( $this->state );
+
+		$report['auto'] = 0 === $this->user_id;
 		update_option( 'cxseo_report', $report, false );
+		CXSEO_Progress::add( $report, $previous );
+		CXSEO_Progress::verify_done( $report );
 
 		$history = get_option( 'cxseo_history', array() );
 		$history = is_array( $history ) ? $history : array();

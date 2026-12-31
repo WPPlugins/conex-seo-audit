@@ -4,7 +4,7 @@ Tags: seo, seo audit, site audit, core web vitals, sitemap
 Requires at least: 6.0
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.0.0
+Stable tag: 1.1.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -56,6 +56,14 @@ Product rich results (Product markup with price), product descriptions and image
 **10. AI search engines**
 Access for the crawlers of Google AI Overviews, Bing/Copilot, ChatGPT Search, Perplexity and Claude, AI training crawlers you block (for information), content readable without JavaScript, llms.txt and IndexNow.
 
+= From diagnosis to results =
+
+* **Action plan:** the 10 improvements that add the most points, in order, with the estimated gain and how hard each one is. Tick what you have done and the next analysis checks it.
+* **Automatic analysis:** every week or every month, in the background, with an email when something gets worse (or after every analysis, if you prefer).
+* **Comparison:** what was fixed, what got worse and what is new since any of your latest analyses.
+* **Ignore what does not apply** to your site: it leaves the score and the plan, and you can restore it whenever you want.
+* **PDF with your brand:** a summary ready for your clients, with your logo, name and contact details, or the full report with every affected page.
+
 = Main features =
 
 * One overall SEO score plus a score per category, with green, yellow and red bars.
@@ -63,9 +71,8 @@ Access for the crawlers of Google AI Overviews, Bing/Copilot, ChatGPT Search, Pe
 * Expandable lists of affected URLs, posts, products and images with edit links.
 * Score history to track your progress after each improvement.
 * Dashboard widget with your score and top priorities, and a menu badge with the number of critical issues.
-* Print or save the full report as a PDF for clients.
 * Runs in short steps with a progress bar, so it works on shared hosting without timeouts.
-* Read-only: it never changes your content or settings.
+* Read-only: it never changes your content or your site’s settings.
 * Lightweight: it loads nothing on the front end of your site.
 * Fully translatable through translate.wordpress.org.
 
@@ -86,11 +93,19 @@ No. Your SEO plugin is where you write titles, descriptions and schema. Conex SE
 
 = How long does the analysis take? =
 
-Usually between 1 and 5 minutes. It depends on the number of pages (25 to 500, set in the settings) and the speed of your server. Keep the tab open while it runs.
+Usually between 1 and 5 minutes. It depends on the number of pages (25 to 500, set in the settings) and the speed of your server. Keep the tab open while it runs. The automatic analysis does not need any tab open.
 
 = Will it slow down my site? =
 
-No. Nothing runs on the front end. During the analysis the plugin requests your own pages one by one, like a single visitor browsing quickly.
+No. Nothing runs on the front end. During the analysis the plugin requests your own pages one by one, like a single visitor browsing quickly. The automatic analysis runs in the early morning, in short steps.
+
+= The automatic analysis or its email does not arrive. Why? =
+
+WordPress starts scheduled tasks when someone visits the site, so on a site with few visits it can start later. If your site has `DISABLE_WP_CRON` active, your hosting must call `wp-cron.php` with a scheduled task. To test the email, use the button **Email the current report** in the settings: if it does not arrive, install an SMTP plugin or ask your hosting provider.
+
+= If I ignore an indicator, does the score change? =
+
+Yes. The score is calculated without the ignored indicators, and the report always says how many you left out. The indicators that decide whether your site can appear in search engines, such as HTTPS or the search engine visibility setting, cannot be ignored.
 
 = The homepage could not be loaded. Why? =
 
@@ -106,7 +121,7 @@ Yes. The WooCommerce category appears automatically when WooCommerce is active, 
 
 = Does it send my data anywhere? =
 
-The full analysis runs on your own server and only requests URLs of your own site. Nothing is sent to conex.cl. The only external service is Google PageSpeed Insights, and only when you click “Measure with Google” (see the External services section).
+The full analysis runs on your own server and only requests URLs of your own site. Nothing is sent to conex.cl: the button that offers our help is a normal link to our contact page, without any data about your site, and you can hide it. The report emails are sent by your own WordPress to the addresses you choose. The only external service is Google PageSpeed Insights, and only when you click “Measure with Google” (see the External services section).
 
 == External services ==
 
@@ -121,14 +136,25 @@ The rest of the analysis only makes HTTP requests from your server to your own s
 
 == Screenshots ==
 
-1. Overall score, summary by color and scores for the 10 categories.
-2. Indicators with green, yellow and red bars, explanation and how to improve each one.
+1. Overall score, action plan and what changed since the last analysis.
+2. Scores by category and indicators with green, yellow and red bars and how to improve each one.
 3. List of affected URLs with direct edit links.
-4. Analysis progress, step by step.
-5. Dashboard widget with the score and top priorities.
-6. Mobile view of the report.
+4. PDF report with your own logo, ready for a client.
+5. Email of the automatic analysis.
+6. Settings: automatic analysis, email and your brand.
+7. Dashboard widget with the score and top priorities.
+8. Mobile view of the report.
 
 == Changelog ==
+
+= 1.1.0 =
+* New: automatic analysis every week or every month, with an email when something gets worse or after every analysis.
+* New: comparison with your latest analyses: fixed, worse, new and improving.
+* New: action plan with the 10 improvements that add the most points, their estimated gain and difficulty.
+* New: ignore the indicators that do not apply to your site, and restore them at any time.
+* New: PDF for clients with your logo, name and contact details, besides the full PDF.
+* New: optional link to ask Conex for help, which you can hide.
+* Improved: the default category is now also reported when it is correct.
 
 = 1.0.0 =
 * First public release by conex.cl.
@@ -138,6 +164,9 @@ The rest of the analysis only makes HTTP requests from your server to your own s
 * Score history, dashboard widget, filters and printable report.
 
 == Upgrade Notice ==
+
+= 1.1.0 =
+Automatic analysis with email, comparison between analyses, action plan, ignored indicators and PDF with your own logo.
 
 = 1.0.0 =
 First release.

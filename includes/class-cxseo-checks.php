@@ -208,6 +208,7 @@ class CXSEO_Checks {
 		$report = array(
 			'version'    => CXSEO_VERSION,
 			'time'       => time(),
+			'started'    => (int) $this->s['started'],
 			'duration'   => max( 1, time() - (int) $this->s['started'] ),
 			'home'       => $this->s['home'],
 			'crawled'    => count( $this->pages ),
@@ -587,6 +588,17 @@ class CXSEO_Checks {
 					'fix'       => __( 'Rename it to something meaningful (for example “Blog” or “News”) in Posts → Categories.', 'conex-seo-audit' ),
 					'fix_url'   => admin_url( 'edit-tags.php?taxonomy=category' ),
 					'fix_label' => __( 'Open Categories', 'conex-seo-audit' ),
+				)
+			);
+		} elseif ( ! empty( $f['uncategorized'] ) ) {
+			$this->add(
+				'basics',
+				'default_category',
+				array(
+					'title'   => __( 'Default category', 'conex-seo-audit' ),
+					'score'   => 100,
+					'weight'  => 1,
+					'message' => __( 'No post uses a default category without a real name.', 'conex-seo-audit' ),
 				)
 			);
 		}
@@ -3258,7 +3270,9 @@ class CXSEO_Checks {
 			'warning'  => 0,
 			'critical' => 0,
 			'info'     => 0,
+			'ignored'  => 0,
 		);
+		$ignored = CXSEO_Progress::ignored();
 		$sum     = 0;
 		$weights = 0;
 		$blocker = '';
@@ -3273,8 +3287,15 @@ class CXSEO_Checks {
 				'critical' => 0,
 				'info'     => 0,
 			);
-			foreach ( $cat['checks'] as $check ) {
+			foreach ( $cat['checks'] as $k => $check ) {
 				$status = $check['status'];
+				$skip   = isset( $ignored[ $check['id'] ] ) && ! CXSEO_Progress::is_essential( $check );
+
+				$report['categories'][ $id ]['checks'][ $k ]['ignored'] = $skip;
+				if ( $skip ) {
+					++$totals['ignored'];
+					continue;
+				}
 				if ( in_array( $status, array( 'good', 'warning', 'critical' ), true ) ) {
 					$points += $check['score'] * $check['weight'];
 					$cw     += $check['weight'];
